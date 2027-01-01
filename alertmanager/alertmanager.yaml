@@ -33,11 +33,40 @@ route:
         - severity = critical
 
 inhibit_rules:
+  # A critical alert hides the warning with the same name in the same namespace.
   - source_matchers:
       - severity = critical
     target_matchers:
       - severity = warning
     equal: [alertname, namespace]
+  # Certificate pairs have different names, so the rule above does not cover them.
+  - source_matchers:
+      - alertname = CertificateExpiryCritical
+    target_matchers:
+      - alertname = CertificateExpiringSoon
+    equal: [namespace, name]
+  - source_matchers:
+      - alertname = ProbeSSLCertExpiryCritical
+    target_matchers:
+      - alertname = ProbeSSLCertExpiringSoon
+    equal: [job, instance]
+  - source_matchers:
+      - alertname = ProbeFailingLong
+    target_matchers:
+      - alertname = ProbeFailed
+    equal: [job, instance]
+  # If etcd has no leader, leader changes and database size are side issues.
+  - source_matchers:
+      - alertname = EtcdNoLeader
+    target_matchers:
+      - alertname =~ "EtcdLeaderChangesHigh|EtcdDatabaseSizeHigh"
+    equal: [instance]
+  # The fast burn alert already covers the slow one.
+  - source_matchers:
+      - alertname = APIServerAvailabilityBurnRateFast
+    target_matchers:
+      - alertname = APIServerAvailabilityBurnRateSlow
+    equal: [slo]
 
 receivers:
   - name: "null"
