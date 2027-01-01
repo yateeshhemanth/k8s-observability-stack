@@ -1,0 +1,55 @@
+# Prometheus Blackbox Exporter for HTTP, TCP and ICMP probes.
+# Chart: prometheus-community/prometheus-blackbox-exporter
+# Release name: blackbox-exporter, namespace: monitoring
+
+fullnameOverride: blackbox-exporter
+#
+# The probes themselves are Probe custom resources in probes/, scraped by the
+# Prometheus Operator. The exporter only runs the check when Prometheus asks.
+
+config:
+  modules:
+    http_2xx:
+      prober: http
+      timeout: 5s
+      http:
+        follow_redirects: true
+        preferred_ip_protocol: ip4
+        valid_http_versions: ["HTTP/1.1", "HTTP/2.0"]
+
+    # Checks that the port accepts a TCP connection. For TLS ports, set
+    # tls: true to also record the certificate expiry.
+    tcp_connect:
+      prober: tcp
+      timeout: 5s
+
+    tcp_tls:
+      prober: tcp
+      timeout: 5s
+      tcp:
+        tls: true
+
+    icmp:
+      prober: icmp
+      timeout: 5s
+      icmp:
+        preferred_ip_protocol: ip4
+
+# ICMP needs the exporter to open ping sockets. The unprivileged way is to let
+# its group fall inside net.ipv4.ping_group_range, which keeps all capabilities
+# dropped. Adding NET_RAW would also work but is not allowed by the restricted
+# Pod Security profile.
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+  sysctls:
+    - name: net.ipv4.ping_group_range
+      value: "0 2147483647"
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 32Mi
+  limits:
+    memory: 64Mi

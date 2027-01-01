@@ -1,0 +1,96 @@
+# Probe resources for the blackbox exporter.
+#
+# Each Probe tells the Prometheus Operator to scrape the exporter's /probe
+# endpoint with a module and a list of targets. The target ends up in the
+# "instance" label, and "job" is the Probe name.
+#
+# The external targets use example.com as a placeholder. Replace them with the
+# sites and endpoints you actually care about. The in-cluster targets check
+# services that are part of this stack, so there is always something that
+# should be up.
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: blackbox-http
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: k8s-observability-stack
+spec:
+  jobName: blackbox-http
+  interval: 60s
+  scrapeTimeout: 10s
+  module: http_2xx
+  prober:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+    path: /probe
+  targets:
+    staticConfig:
+      static:
+        - https://example.com
+        - https://www.example.com
+        - http://kube-prometheus-stack-grafana.monitoring.svc.cluster.local/api/health
+        - http://loki-gateway.monitoring.svc.cluster.local/ready
+---
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: blackbox-tcp
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: k8s-observability-stack
+spec:
+  jobName: blackbox-tcp
+  interval: 60s
+  scrapeTimeout: 10s
+  module: tcp_tls
+  prober:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+    path: /probe
+  targets:
+    staticConfig:
+      static:
+        - example.com:443
+---
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: blackbox-tcp-internal
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: k8s-observability-stack
+spec:
+  jobName: blackbox-tcp-internal
+  interval: 60s
+  scrapeTimeout: 10s
+  module: tcp_connect
+  prober:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+    path: /probe
+  targets:
+    staticConfig:
+      static:
+        - kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+        - tempo.monitoring.svc.cluster.local:3200
+---
+# ICMP only tells you the host answers ping. Many sites and cloud load
+# balancers drop ICMP, so don't alert on this one alone; use it to tell
+# "host down" apart from "service down" when the HTTP probe fails.
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: blackbox-icmp
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: k8s-observability-stack
+spec:
+  jobName: blackbox-icmp
+  interval: 60s
+  scrapeTimeout: 10s
+  module: icmp
+  prober:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+    path: /probe
+  targets:
+    staticConfig:
+      static:
+        - example.com

@@ -19,3 +19,10 @@ configMapGenerator:
       labels:
         grafana_dashboard: "1"
       disableNameSuffixHash: true
+  - name: dashboard-blackbox-uptime
+    files:
+      - blackbox-uptime.json
+    options:
+      labels:
+        grafana_dashboard: "1"
+      disableNameSuffixHash: true
