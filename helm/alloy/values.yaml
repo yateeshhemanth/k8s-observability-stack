@@ -1,0 +1,76 @@
+# Grafana Alloy as a DaemonSet that tails pod logs and pushes them to Loki.
+# Chart: grafana/alloy, release name: alloy, namespace: monitoring
+#
+# loki.source.kubernetes reads logs through the Kubernetes API instead of
+# mounting /var/log/pods from the host. That avoids hostPath volumes, which
+# matters on clusters with a restricted Pod Security profile. The tradeoff is
+# more load on the API server than reading files directly.
+
+controller:
+  type: daemonset
+
+alloy:
+  enableReporting: false
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+  configMap:
+    content: |-
+      // Discover all pods, then keep only the ones running on this node so
+      // each log line is collected once. The chart sets K8S_NODE_NAME from spec.nodeName.
+      discovery.kubernetes "pods" {
+        role = "pod"
+
+        selectors {
+          role  = "pod"
+          field = "spec.nodeName=" + sys.env("K8S_NODE_NAME")
+        }
+      }
+
+      discovery.relabel "pods" {
+        targets = discovery.kubernetes.pods.targets
+
+        rule {
+          source_labels = ["__meta_kubernetes_namespace"]
+          target_label  = "namespace"
+        }
+
+        rule {
+          source_labels = ["__meta_kubernetes_pod_name"]
+          target_label  = "pod"
+        }
+
+        rule {
+          source_labels = ["__meta_kubernetes_pod_container_name"]
+          target_label  = "container"
+        }
+
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+          target_label  = "app"
+        }
+
+        // The API path for this pod/container's log stream.
+        rule {
+          source_labels = ["__meta_kubernetes_namespace", "__meta_kubernetes_pod_name", "__meta_kubernetes_pod_container_name"]
+          separator     = "/"
+          target_label  = "__path__"
+        }
+      }
+
+      loki.source.kubernetes "pods" {
+        targets    = discovery.relabel.pods.output
+        forward_to = [loki.write.default.receiver]
+      }
+
+      loki.write "default" {
+        endpoint {
+          url = "http://loki-gateway.monitoring.svc.cluster.local/loki/api/v1/push"
+        }
+      }
+
+serviceMonitor:
+  enabled: true

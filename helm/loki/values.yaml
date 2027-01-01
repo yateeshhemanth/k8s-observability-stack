@@ -1,0 +1,67 @@
+# Loki in single binary mode with filesystem storage.
+# Chart: grafana/loki, release name: loki, namespace: monitoring
+#
+# Single binary is the simplest option and is fine for a homelab that produces
+# a few GB of logs a day. SimpleScalable and Distributed need object storage.
+
+deploymentMode: SingleBinary
+
+loki:
+  # One tenant, no auth. Fine inside the cluster; don't expose the gateway outside it.
+  auth_enabled: false
+  commonConfig:
+    replication_factor: 1
+  storage:
+    type: filesystem
+  schemaConfig:
+    configs:
+      - from: "2024-04-01"
+        store: tsdb
+        object_store: filesystem
+        schema: v13
+        index:
+          prefix: loki_index_
+          period: 24h
+  limits_config:
+    # Keep logs for 7 days. Longer retention mostly costs disk on a lab cluster.
+    retention_period: 168h
+    reject_old_samples: true
+    reject_old_samples_max_age: 168h
+  compactor:
+    # Retention only works when the compactor runs it and has a delete store.
+    retention_enabled: true
+    delete_request_store: filesystem
+    working_directory: /var/loki/compactor
+    compaction_interval: 10m
+
+singleBinary:
+  replicas: 1
+  persistence:
+    enabled: true
+    size: 10Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+
+# The chart defaults to SimpleScalable, which runs these. Scale them to 0 for SingleBinary.
+read:
+  replicas: 0
+write:
+  replicas: 0
+backend:
+  replicas: 0
+
+# Caches help large installs; on a lab cluster they just use memory.
+chunksCache:
+  enabled: false
+resultsCache:
+  enabled: false
+
+# helm test hook. Needs the canary, and isn't useful for a GitOps sync.
+test:
+  enabled: false
+lokiCanary:
+  enabled: false
