@@ -1,0 +1,66 @@
+name: ci
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  HELM_VERSION: v3.16.4
+  KUBECONFORM_VERSION: v0.6.7
+  PROMETHEUS_VERSION: 3.1.0
+  ALERTMANAGER_VERSION: 0.28.0
+  KUSTOMIZE_VERSION: v5.6.0
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install yamllint
+        run: pip install yamllint pyyaml
+
+      - name: Install Helm, kubeconform, promtool, amtool and kustomize
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz" | tar xz
+          mv linux-amd64/helm "$HOME/.local/bin/"
+          url=https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz
+          curl -fsSL -o kc.tgz "$url"
+          tar xzf kc.tgz -C "$HOME/.local/bin" kubeconform
+          url=https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/prometheus-${PROMETHEUS_VERSION}.linux-amd64.tar.gz
+          curl -fsSL -o prom.tgz "$url"
+          tar xzf prom.tgz
+          mv "prometheus-${PROMETHEUS_VERSION}.linux-amd64/promtool" "$HOME/.local/bin/"
+          url=https://github.com/prometheus/alertmanager/releases/download/v${ALERTMANAGER_VERSION}/alertmanager-${ALERTMANAGER_VERSION}.linux-amd64.tar.gz
+          curl -fsSL -o am.tgz "$url"
+          tar xzf am.tgz
+          mv "alertmanager-${ALERTMANAGER_VERSION}.linux-amd64/amtool" "$HOME/.local/bin/"
+          url=https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2F${KUSTOMIZE_VERSION}/kustomize_${KUSTOMIZE_VERSION}_linux_amd64.tar.gz
+          curl -fsSL -o kust.tgz "$url"
+          tar xzf kust.tgz -C "$HOME/.local/bin" kustomize
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Add Helm repos
+        run: make repos
+
+      - name: yamllint, helm template, amtool and kubeconform
+        run: make lint
+
+      - name: promtool check rules and unit tests
+        run: make test-rules
+
+      - name: Dashboard JSON
+        run: make dashboards
