@@ -1,0 +1,4 @@
+.tools/
+charts/*.tgz
+*.log
+.rendered/
