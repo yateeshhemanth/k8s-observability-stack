@@ -15,6 +15,9 @@ spec:
     - repoURL: https://github.com/yateeshhemanth/k8s-observability-stack.git
       targetRevision: main
       path: dashboards
+    - repoURL: https://github.com/yateeshhemanth/k8s-observability-stack.git
+      targetRevision: main
+      path: probes
   destination:
     server: https://kubernetes.default.svc
     namespace: monitoring
