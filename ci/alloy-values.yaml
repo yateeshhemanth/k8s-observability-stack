@@ -1,0 +1,8 @@
+# CI overlay for Grafana Alloy on a single-node kind cluster.
+alloy:
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      memory: 256Mi

@@ -1,0 +1,37 @@
+# CI overlay for kube-prometheus-stack on a single-node kind cluster.
+# Shrinks storage and resource requests so the stack fits on a GitHub runner.
+prometheus:
+  prometheusSpec:
+    retention: 2d
+    retentionSize: 1GB
+    resources:
+      requests:
+        cpu: 50m
+        memory: 256Mi
+      limits:
+        memory: 1Gi
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          accessModes:
+            - ReadWriteOnce
+          resources:
+            requests:
+              storage: 2Gi
+
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        memory: 128Mi
+
+grafana:
+  resources:
+    requests:
+      cpu: 25m
+      memory: 128Mi
+    limits:
+      memory: 256Mi

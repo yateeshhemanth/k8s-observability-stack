@@ -1,0 +1,190 @@
+name: e2e
+
+"on":
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1.12.0
+        with:
+          wait: 120s
+
+      - name: Install observability stack
+        run: |
+          set -euo pipefail
+          make repos
+
+          KPS_VERSION=$(awk -F'?= ' '/^KPS_VERSION/{print $2}' Makefile)
+          LOKI_VERSION=$(awk -F'?= ' '/^LOKI_VERSION/{print $2}' Makefile)
+          ALLOY_VERSION=$(awk -F'?= ' '/^ALLOY_VERSION/{print $2}' Makefile)
+
+          helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack \
+            --namespace monitoring --create-namespace --version "$KPS_VERSION" \
+            -f helm/kube-prometheus-stack/values.yaml \
+            -f ci/kube-prometheus-stack-values.yaml \
+            --wait --timeout 8m
+
+          helm upgrade --install loki grafana/loki \
+            --namespace monitoring --version "$LOKI_VERSION" \
+            -f helm/loki/values.yaml \
+            -f ci/loki-values.yaml \
+            --wait --timeout 5m
+
+          helm upgrade --install alloy grafana/alloy \
+            --namespace monitoring --version "$ALLOY_VERSION" \
+            -f helm/alloy/values.yaml \
+            -f ci/alloy-values.yaml \
+            --wait --timeout 5m
+
+          kubectl apply -f rules/
+          kubectl apply -k dashboards/
+
+      - name: Wait for pods to be ready
+        run: |
+          set -euo pipefail
+          kubectl -n monitoring wait --for=condition=Ready pod --all --timeout=300s
+          kubectl -n monitoring get pods,pvc
+
+      - name: Verify Prometheus targets, custom rules, Loki logs and Grafana API
+        run: |
+          set -euo pipefail
+
+          kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 9090:9090 >/tmp/pf-prom.log 2>&1 &
+          PF_PROM=$!
+          kubectl -n monitoring port-forward svc/loki-gateway 3100:80 >/tmp/pf-loki.log 2>&1 &
+          PF_LOKI=$!
+          kubectl -n monitoring port-forward svc/kube-prometheus-stack-grafana 3000:80 >/tmp/pf-graf.log 2>&1 &
+          PF_GRAF=$!
+          trap 'kill "$PF_PROM" "$PF_LOKI" "$PF_GRAF" 2>/dev/null || true' EXIT
+
+          for port in 9090 3100 3000; do
+            for _ in $(seq 1 30); do
+              if curl -sf "http://127.0.0.1:${port}/" >/dev/null 2>&1 || \
+                 curl -sf "http://127.0.0.1:${port}/ready" >/dev/null 2>&1 || \
+                 curl -sf "http://127.0.0.1:${port}/api/health" >/dev/null 2>&1 || \
+                 curl -sf "http://127.0.0.1:${port}/-/ready" >/dev/null 2>&1; then
+                break
+              fi
+              sleep 2
+            done
+          done
+
+          echo "=== 1. Prometheus targets (node-exporter and kube-state-metrics up) ==="
+          targets_ok=0
+          for _ in $(seq 1 30); do
+            targets_json=$(curl -sf http://127.0.0.1:9090/api/v1/targets)
+            ne_up=$(jq '[.data.activeTargets[] | select(.labels.job == "node-exporter" and .health == "up")] | length' <<<"$targets_json")
+            ksm_up=$(jq '[.data.activeTargets[] | select(.labels.job == "kube-state-metrics" and .health == "up")] | length' \
+              <<<"$targets_json")
+            echo "node-exporter up: $ne_up, kube-state-metrics up: $ksm_up"
+            if [[ "$ne_up" -ge 1 && "$ksm_up" -ge 1 ]]; then
+              targets_ok=1
+              break
+            fi
+            sleep 5
+          done
+          if [[ "$targets_ok" -ne 1 ]]; then
+            echo "Expected node-exporter and kube-state-metrics targets to be up" >&2
+            exit 1
+          fi
+
+          echo "=== 2. Custom PrometheusRules loaded ==="
+          rules_ok=0
+          expected_groups=("homelab.node.disk" "homelab.pods" "homelab.certificates" "homelab.etcd" "homelab.apiserver")
+          for _ in $(seq 1 24); do
+            rules_json=$(curl -sf http://127.0.0.1:9090/api/v1/rules)
+            missing=0
+            for grp in "${expected_groups[@]}"; do
+              found=$(jq --arg g "$grp" '[.data.groups[] | select(.name == $g)] | length' <<<"$rules_json")
+              if [[ "$found" -lt 1 ]]; then
+                missing=1
+              fi
+            done
+            if [[ "$missing" -eq 0 ]]; then
+              rules_ok=1
+              echo "All 5 custom rule groups loaded"
+              break
+            fi
+            sleep 5
+          done
+          if [[ "$rules_ok" -ne 1 ]]; then
+            echo "Custom PrometheusRule groups not found in /api/v1/rules" >&2
+            jq '[.data.groups[].name]' <<<"$rules_json" >&2
+            exit 1
+          fi
+
+          echo "=== 3. Loki receives logs from Alloy ==="
+          loki_ok=0
+          for _ in $(seq 1 30); do
+            ns_json=$(curl -sf http://127.0.0.1:3100/loki/api/v1/label/namespace/values || echo '{}')
+            has_mon=$(jq '[.data[]? | select(. == "monitoring")] | length' <<<"$ns_json")
+            if [[ "$has_mon" -ge 1 ]]; then
+              q_json=$(curl -sf -G http://127.0.0.1:3100/loki/api/v1/query_range \
+                --data-urlencode 'query={namespace="monitoring"}' \
+                --data-urlencode 'limit=5' || echo '{}')
+              streams=$(jq '.data.result | length // 0' <<<"$q_json")
+              echo "Loki monitoring log streams: $streams"
+              if [[ "$streams" -ge 1 ]]; then
+                loki_ok=1
+                break
+              fi
+            fi
+            sleep 5
+          done
+          if [[ "$loki_ok" -ne 1 ]]; then
+            echo "Loki did not return logs for namespace=monitoring" >&2
+            exit 1
+          fi
+
+          echo "=== 4. Grafana datasources and custom dashboards ==="
+          GRAF_PASS=$(kubectl -n monitoring get secret kube-prometheus-stack-grafana \
+            -o jsonpath='{.data.admin-password}' | base64 -d)
+
+          ds_json=$(curl -sf -u "admin:${GRAF_PASS}" http://127.0.0.1:3000/api/datasources)
+          loki_ds=$(jq '[.[] | select(.type == "loki" and .name == "Loki")] | length' <<<"$ds_json")
+          echo "Loki datasources in Grafana: $loki_ds"
+          if [[ "$loki_ds" -lt 1 ]]; then
+            echo "Loki datasource missing from Grafana" >&2
+            exit 1
+          fi
+
+          dash_ok=0
+          for _ in $(seq 1 24); do
+            dash_json=$(curl -sf -u "admin:${GRAF_PASS}" 'http://127.0.0.1:3000/api/search?type=dash-db')
+            ns_dash=$(jq '[.[] | select(.uid == "homelab-namespace-overview")] | length' <<<"$dash_json")
+            log_dash=$(jq '[.[] | select(.uid == "homelab-logs-and-errors")] | length' <<<"$dash_json")
+            echo "Custom dashboards loaded: namespace-overview=$ns_dash, logs-and-errors=$log_dash"
+            if [[ "$ns_dash" -ge 1 && "$log_dash" -ge 1 ]]; then
+              dash_ok=1
+              break
+            fi
+            sleep 5
+          done
+          if [[ "$dash_ok" -ne 1 ]]; then
+            echo "Custom dashboards were not loaded by Grafana sidecar" >&2
+            exit 1
+          fi
+
+          echo "All e2e checks passed"
+
+      - name: Dump pod status and logs on failure
+        if: failure()
+        run: |
+          kubectl -n monitoring get pods,pvc,svc
+          kubectl -n monitoring get events --sort-by=.lastTimestamp | tail -n 50
+          for pod in $(kubectl -n monitoring get pods -o name); do
+            echo "=== logs: $pod ==="
+            kubectl -n monitoring logs "$pod" --all-containers --tail=60 || true
+          done
