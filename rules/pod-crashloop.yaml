@@ -20,6 +20,7 @@ spec:
             description: >-
               Container {{ $labels.container }} in {{ $labels.namespace }}/{{ $labels.pod }} has been in
               CrashLoopBackOff for at least 10 minutes.
+            runbook_url: "https://github.com/yateeshhemanth/k8s-observability-stack/blob/main/docs/runbooks/PodCrashLooping.md"
 
         # Covers containers that keep restarting without staying in the
         # CrashLoopBackOff waiting state long enough for the alert above.
@@ -34,3 +35,4 @@ spec:
             description: >-
               Container {{ $labels.container }} in {{ $labels.namespace }}/{{ $labels.pod }} restarted {{ $value |
               printf "%.0f" }} times in the last hour.
+            runbook_url: "https://github.com/yateeshhemanth/k8s-observability-stack/blob/main/docs/runbooks/PodRestartingOften.md"

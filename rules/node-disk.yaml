@@ -25,6 +25,7 @@ spec:
           annotations:
             summary: "Disk on {{ $labels.instance }} is filling up"
             description: "{{ $labels.mountpoint }} on {{ $labels.instance }} has less than 20% free space for 15 minutes."
+            runbook_url: "https://github.com/yateeshhemanth/k8s-observability-stack/blob/main/docs/runbooks/NodeDiskFillingUp.md"
 
         # Catches a disk that is filling quickly even if it is still above 20%.
         # Only looks at filesystems under 40% free, so normal churn on a mostly
@@ -50,3 +51,4 @@ spec:
             description: >-
               {{ $labels.mountpoint }} on {{ $labels.instance }} is filling at the rate seen over the last 6 hours and
               is predicted to run out of space within 24 hours.
+            runbook_url: "https://github.com/yateeshhemanth/k8s-observability-stack/blob/main/docs/runbooks/NodeDiskWillFillIn24h.md"

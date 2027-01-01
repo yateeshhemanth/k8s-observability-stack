@@ -20,6 +20,7 @@ spec:
           annotations:
             summary: "etcd member {{ $labels.instance }} has no leader"
             description: "etcd member {{ $labels.instance }} has had no leader for 1 minute. Writes to the cluster will fail."
+            runbook_url: "https://github.com/yateeshhemanth/k8s-observability-stack/blob/main/docs/runbooks/EtcdNoLeader.md"
 
         - alert: EtcdLeaderChangesHigh
           expr: |
@@ -31,6 +32,7 @@ spec:
             summary: "etcd leader changed often on {{ $labels.instance }}"
             description: >-
               etcd member {{ $labels.instance }} saw {{ $value | printf "%.0f" }} leader changes in 15 minutes.
+            runbook_url: "https://github.com/yateeshhemanth/k8s-observability-stack/blob/main/docs/runbooks/EtcdLeaderChangesHigh.md"
 
         - alert: EtcdDatabaseSizeHigh
           expr: |
@@ -43,6 +45,7 @@ spec:
             description: >-
               etcd member {{ $labels.instance }} is using {{ $value | humanizePercentage }} of its backend quota. etcd
               refuses writes when the quota is reached.
+            runbook_url: "https://github.com/yateeshhemanth/k8s-observability-stack/blob/main/docs/runbooks/EtcdDatabaseSizeHigh.md"
 
     - name: homelab.apiserver
       rules:
@@ -59,6 +62,7 @@ spec:
           annotations:
             summary: "API server 5xx rate is above 5%"
             description: "{{ $value | humanizePercentage }} of API server requests returned a 5xx response over the last 5 minutes."
+            runbook_url: "https://github.com/yateeshhemanth/k8s-observability-stack/blob/main/docs/runbooks/APIServerErrorRateHigh.md"
 
         # WATCH and CONNECT are long-running by design, so they are left out.
         - alert: APIServerLatencyHigh
@@ -76,3 +80,4 @@ spec:
             summary: "API server p99 latency for {{ $labels.verb }} is above 1s"
             description: >-
               The 99th percentile latency of {{ $labels.verb }} requests to the API server is {{ $value | printf "%.2f" }}s.
+            runbook_url: "https://github.com/yateeshhemanth/k8s-observability-stack/blob/main/docs/runbooks/APIServerLatencyHigh.md"

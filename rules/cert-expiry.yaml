@@ -25,6 +25,7 @@ spec:
             description: >-
               cert-manager Certificate {{ $labels.namespace }}/{{ $labels.name }} expires in {{ $value | printf "%.1f"
               }} days.
+            runbook_url: "https://github.com/yateeshhemanth/k8s-observability-stack/blob/main/docs/runbooks/CertificateExpiringSoon.md"
 
         - alert: CertificateExpiryCritical
           expr: |
@@ -39,3 +40,4 @@ spec:
             description: >-
               cert-manager Certificate {{ $labels.namespace }}/{{ $labels.name }} expires in {{ $value | printf "%.1f"
               }} days.
+            runbook_url: "https://github.com/yateeshhemanth/k8s-observability-stack/blob/main/docs/runbooks/CertificateExpiryCritical.md"
