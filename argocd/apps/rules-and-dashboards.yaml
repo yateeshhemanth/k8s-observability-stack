@@ -1,0 +1,24 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: rules-and-dashboards
+  namespace: argocd
+  annotations:
+    # After kube-prometheus-stack, so the PrometheusRule CRDs already exist.
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: default
+  sources:
+    - repoURL: https://github.com/yateeshhemanth/k8s-observability-stack.git
+      targetRevision: main
+      path: rules
+    - repoURL: https://github.com/yateeshhemanth/k8s-observability-stack.git
+      targetRevision: main
+      path: dashboards
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
