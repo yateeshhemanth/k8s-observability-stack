@@ -1,4 +1,5 @@
-# Grafana Alloy as a DaemonSet that tails pod logs and pushes them to Loki.
+# Grafana Alloy as a DaemonSet that tails pod logs and pushes them to Loki,
+# and receives OTLP traces and forwards them to Tempo.
 # Chart: grafana/alloy, release name: alloy, namespace: monitoring
 #
 # loki.source.kubernetes reads logs through the Kubernetes API instead of
@@ -10,6 +11,18 @@ controller:
   type: daemonset
 
 alloy:
+  extraPorts:
+    # OTLP receivers for traces. Apps send to
+    # alloy.monitoring.svc.cluster.local:4317 (gRPC) or :4318 (HTTP).
+    - name: otlp-grpc
+      port: 4317
+      targetPort: 4317
+      protocol: TCP
+    - name: otlp-http
+      port: 4318
+      targetPort: 4318
+      protocol: TCP
+
   enableReporting: false
   resources:
     requests:
@@ -69,6 +82,38 @@ alloy:
       loki.write "default" {
         endpoint {
           url = "http://loki-gateway.monitoring.svc.cluster.local/loki/api/v1/push"
+        }
+      }
+
+      // Traces. Applications send OTLP to any Alloy pod; the Service spreads
+      // connections across the DaemonSet. Batching keeps the number of exports
+      // to Tempo small when many short spans arrive.
+      otelcol.receiver.otlp "traces" {
+        grpc {
+          endpoint = "0.0.0.0:4317"
+        }
+
+        http {
+          endpoint = "0.0.0.0:4318"
+        }
+
+        output {
+          traces = [otelcol.processor.batch.traces.input]
+        }
+      }
+
+      otelcol.processor.batch "traces" {
+        output {
+          traces = [otelcol.exporter.otlp.tempo.input]
+        }
+      }
+
+      otelcol.exporter.otlp "tempo" {
+        client {
+          endpoint = "tempo.monitoring.svc.cluster.local:4317"
+          tls {
+            insecure = true
+          }
         }
       }
 

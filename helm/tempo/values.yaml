@@ -1,0 +1,34 @@
+# Grafana Tempo in single binary (monolithic) mode with local storage.
+# Chart: grafana-community/tempo, release name: tempo, namespace: monitoring
+#
+# The old grafana/tempo chart stopped getting updates after January 2026 and
+# moved to grafana-community/helm-charts, so this uses the community chart
+# (Tempo 3.x).
+#
+# Tempo does not receive spans directly from applications here. Apps send OTLP
+# to Grafana Alloy (see helm/alloy/values.yaml), and Alloy forwards the traces
+# to Tempo over OTLP gRPC. That keeps one endpoint for apps and leaves room to
+# add sampling or attribute filtering in Alloy later without touching Tempo.
+
+tempo:
+  reportingEnabled: false
+  retention: 72h
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+
+# The chart also enables Tempo's Jaeger receivers on the Service. Nothing
+# here sends Jaeger format; apps use OTLP through Alloy on 4317 and 4318.
+
+# Local disk on a PVC. Fine for a few days of traces from a lab cluster.
+# For longer retention, switch tempo.storage.trace.backend to s3 and point it
+# at MinIO or S3, the same way helm/loki/values-s3.example.yaml does for Loki.
+persistence:
+  enabled: true
+  size: 10Gi
+
+serviceMonitor:
+  enabled: true
