@@ -1,0 +1,52 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: homelab-node-disk
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: k8s-observability-stack
+spec:
+  groups:
+    - name: homelab.node.disk
+      rules:
+        # The chart's default rules already alert at 15% and 5% free. This one
+        # warns earlier, at 20%, so there is time to clean up on small lab disks.
+        - alert: NodeDiskFillingUp
+          expr: |
+            (
+              node_filesystem_avail_bytes{job="node-exporter", fstype!~"tmpfs|ramfs|overlay|squashfs|iso9660"}
+              / node_filesystem_size_bytes{job="node-exporter", fstype!~"tmpfs|ramfs|overlay|squashfs|iso9660"}
+            ) < 0.20
+            and
+            node_filesystem_readonly{job="node-exporter", fstype!~"tmpfs|ramfs|overlay|squashfs|iso9660"} == 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Disk on {{ $labels.instance }} is filling up"
+            description: "{{ $labels.mountpoint }} on {{ $labels.instance }} has less than 20% free space for 15 minutes."
+
+        # Catches a disk that is filling quickly even if it is still above 20%.
+        # Only looks at filesystems under 40% free, so normal churn on a mostly
+        # empty disk doesn't page anyone.
+        - alert: NodeDiskWillFillIn24h
+          expr: |
+            predict_linear(
+              node_filesystem_avail_bytes{job="node-exporter", fstype!~"tmpfs|ramfs|overlay|squashfs|iso9660"}[6h],
+              24 * 3600
+            ) < 0
+            and
+            (
+              node_filesystem_avail_bytes{job="node-exporter", fstype!~"tmpfs|ramfs|overlay|squashfs|iso9660"}
+              / node_filesystem_size_bytes{job="node-exporter", fstype!~"tmpfs|ramfs|overlay|squashfs|iso9660"}
+            ) < 0.40
+            and
+            node_filesystem_readonly{job="node-exporter", fstype!~"tmpfs|ramfs|overlay|squashfs|iso9660"} == 0
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Disk on {{ $labels.instance }} is predicted to fill within 24h"
+            description: >-
+              {{ $labels.mountpoint }} on {{ $labels.instance }} is filling at the rate seen over the last 6 hours and
+              is predicted to run out of space within 24 hours.

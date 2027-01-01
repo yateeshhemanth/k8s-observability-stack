@@ -1,0 +1,41 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: homelab-cert-expiry
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: k8s-observability-stack
+spec:
+  groups:
+    - name: homelab.certificates
+      rules:
+        # Needs cert-manager. cert-manager renews Let's Encrypt certificates
+        # 30 days before expiry by default, so 14 days left usually means
+        # renewal has been failing for a while.
+        - alert: CertificateExpiringSoon
+          expr: |
+            (certmanager_certificate_expiration_timestamp_seconds - time()) / 86400 < 14
+            and
+            certmanager_certificate_expiration_timestamp_seconds > 0
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "Certificate {{ $labels.namespace }}/{{ $labels.name }} expires in less than 14 days"
+            description: >-
+              cert-manager Certificate {{ $labels.namespace }}/{{ $labels.name }} expires in {{ $value | printf "%.1f"
+              }} days.
+
+        - alert: CertificateExpiryCritical
+          expr: |
+            (certmanager_certificate_expiration_timestamp_seconds - time()) / 86400 < 3
+            and
+            certmanager_certificate_expiration_timestamp_seconds > 0
+          for: 1h
+          labels:
+            severity: critical
+          annotations:
+            summary: "Certificate {{ $labels.namespace }}/{{ $labels.name }} expires in less than 3 days"
+            description: >-
+              cert-manager Certificate {{ $labels.namespace }}/{{ $labels.name }} expires in {{ $value | printf "%.1f"
+              }} days.
