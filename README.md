@@ -1,6 +1,7 @@
 # k8s-observability-stack
 
 [![ci](https://github.com/yateeshhemanth/k8s-observability-stack/actions/workflows/ci.yml/badge.svg)](https://github.com/yateeshhemanth/k8s-observability-stack/actions/workflows/ci.yml)
+[![e2e](https://github.com/yateeshhemanth/k8s-observability-stack/actions/workflows/e2e.yml/badge.svg)](https://github.com/yateeshhemanth/k8s-observability-stack/actions/workflows/e2e.yml)
 
 Helm values, alert rules and Grafana dashboards for monitoring a small Kubernetes cluster. It runs Prometheus, Alertmanager and Grafana from [kube-prometheus-stack](https://github.com/prometheus-community/helm-charts/tree/main/charts/kube-prometheus-stack), stores logs in [Loki](https://grafana.com/docs/loki/latest/), and ships pod logs with [Grafana Alloy](https://grafana.com/docs/alloy/latest/). Everything is plain values files and manifests, so it can be installed with Helm or synced with Argo CD.
 
@@ -109,6 +110,17 @@ make dashboards  # checks the dashboard JSON parses
 ```
 
 `make lint` needs `kustomize` on the PATH, and the promtool targets need `promtool` (from the Prometheus release tarball).
+
+## How this is tested
+
+Alongside the lint and `promtool` unit tests in `ci.yml`, the [`e2e`](https://github.com/yateeshhemanth/k8s-observability-stack/actions/workflows/e2e.yml) workflow brings up a throwaway kind cluster on GitHub Actions, installs the stack with the shrunk resource/storage overlays under `ci/`, applies `rules/` and `dashboards/`, and checks:
+
+- `node-exporter` and `kube-state-metrics` targets are `up` in Prometheus (`/api/v1/targets`)
+- all five custom `PrometheusRule` groups are loaded (`/api/v1/rules`)
+- Grafana Alloy ships pod logs and Loki returns streams for `namespace="monitoring"`
+- Grafana lists the Loki datasource and loads both custom dashboards via the sidecar
+
+What it does not cover: S3/MinIO object storage for Loki, Argo CD sync, real Alertmanager webhook delivery, or etcd and cert-manager metrics (not exposed in the kind cluster).
 
 ## TODO
 
