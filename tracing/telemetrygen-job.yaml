@@ -1,0 +1,55 @@
+# Sends a few traces to Alloy over OTLP gRPC, to check the path
+# app -> Alloy -> Tempo after installing or changing the tracing setup.
+#
+#   kubectl apply -f tracing/telemetrygen-job.yaml
+#   kubectl -n monitoring wait --for=condition=complete job/telemetrygen-traces --timeout=120s
+#   kubectl -n monitoring logs job/telemetrygen-traces
+#
+# The Job is deleted after an hour (ttlSecondsAfterFinished). To run it again:
+#   kubectl -n monitoring delete job telemetrygen-traces
+#
+# telemetrygen names the service "telemetrygen", so search for
+# { resource.service.name = "telemetrygen" } in Grafana's Tempo datasource.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: telemetrygen-traces
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: telemetrygen
+    app.kubernetes.io/part-of: k8s-observability-stack
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: telemetrygen
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: telemetrygen
+          image: ghcr.io/open-telemetry/opentelemetry-collector-contrib/telemetrygen:v0.162.0
+          args:
+            - traces
+            - --otlp-endpoint=alloy.monitoring.svc.cluster.local:4317
+            - --otlp-insecure
+            - --traces=20
+            - --child-spans=3
+            - --service=telemetrygen
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
