@@ -11,7 +11,7 @@ permissions:
 jobs:
   e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
@@ -48,7 +48,22 @@ jobs:
             -f ci/alloy-values.yaml \
             --wait --timeout 5m
 
+          TEMPO_VERSION=$(awk -F'?= ' '/^TEMPO_VERSION/{print $2}' Makefile)
+          BLACKBOX_VERSION=$(awk -F'?= ' '/^BLACKBOX_VERSION/{print $2}' Makefile)
+
+          helm upgrade --install tempo grafana-community/tempo \
+            --namespace monitoring --version "$TEMPO_VERSION" \
+            -f helm/tempo/values.yaml \
+            -f ci/tempo-values.yaml \
+            --wait --timeout 5m
+
+          helm upgrade --install blackbox-exporter prometheus-community/prometheus-blackbox-exporter \
+            --namespace monitoring --version "$BLACKBOX_VERSION" \
+            -f helm/blackbox-exporter/values.yaml \
+            --wait --timeout 5m
+
           kubectl apply -f rules/
+          kubectl apply -f probes/
           kubectl apply -k dashboards/
 
       - name: Wait for pods to be ready
@@ -67,7 +82,7 @@ jobs:
           PF_LOKI=$!
           kubectl -n monitoring port-forward svc/kube-prometheus-stack-grafana 3000:80 >/tmp/pf-graf.log 2>&1 &
           PF_GRAF=$!
-          trap 'kill "$PF_PROM" "$PF_LOKI" "$PF_GRAF" 2>/dev/null || true' EXIT
+          trap 'kill "$PF_PROM" "$PF_LOKI" "$PF_GRAF" "${PF_TEMPO:-}" 2>/dev/null || true' EXIT
 
           for port in 9090 3100 3000; do
             for _ in $(seq 1 30); do
@@ -177,12 +192,120 @@ jobs:
             exit 1
           fi
 
+          echo "=== 5. Traces through Alloy to Tempo ==="
+          kubectl -n monitoring delete job telemetrygen-traces --ignore-not-found
+          kubectl apply -f tracing/telemetrygen-job.yaml
+          kubectl -n monitoring wait --for=condition=complete job/telemetrygen-traces --timeout=180s
+          kubectl -n monitoring logs job/telemetrygen-traces
+
+          kubectl -n monitoring port-forward svc/tempo 3200:3200 >/tmp/pf-tempo.log 2>&1 &
+          PF_TEMPO=$!
+          for _ in $(seq 1 30); do
+            curl -sf http://127.0.0.1:3200/ready >/dev/null 2>&1 && break
+            sleep 2
+          done
+
+          tempo_ok=0
+          for _ in $(seq 1 30); do
+            search_json=$(curl -sf -G http://127.0.0.1:3200/api/search \
+              --data-urlencode 'q={ resource.service.name = "telemetrygen" }' \
+              --data-urlencode 'limit=20' || echo '{}')
+            traces=$(jq '.traces | length // 0' <<<"$search_json" 2>/dev/null || echo 0)
+            echo "Tempo traces for service telemetrygen: $traces"
+            if [[ "$traces" -ge 1 ]]; then
+              tempo_ok=1
+              trace_id=$(jq -r '.traces[0].traceID' <<<"$search_json")
+              if curl -sf "http://127.0.0.1:3200/api/traces/${trace_id}" | grep -q telemetrygen; then
+                echo "Fetched trace $trace_id from Tempo"
+              else
+                echo "Trace $trace_id could not be fetched from Tempo" >&2
+                tempo_ok=0
+              fi
+              break
+            fi
+            sleep 5
+          done
+          if [[ "$tempo_ok" -ne 1 ]]; then
+            echo "Tempo did not return traces sent by telemetrygen through Alloy" >&2
+            kubectl -n monitoring logs ds/alloy -c alloy --tail=40 || true
+            kubectl -n monitoring logs tempo-0 --tail=40 || true
+            exit 1
+          fi
+
+          echo "=== 6. Blackbox probe metrics in Prometheus ==="
+          probe_ok=0
+          for _ in $(seq 1 30); do
+            probe_json=$(curl -sf -G http://127.0.0.1:9090/api/v1/query \
+              --data-urlencode 'query=probe_success' || echo '{}')
+            probe_series=$(jq '.data.result | length // 0' <<<"$probe_json")
+            probe_jobs=$(jq -r '[.data.result[].metric.job] | unique | join(",")' <<<"$probe_json")
+            internal_up=$(jq '[.data.result[]
+              | select(.metric.job == "blackbox-tcp-internal" and .value[1] == "1")] | length' <<<"$probe_json")
+            echo "probe_success series: $probe_series (jobs: $probe_jobs), internal TCP probes up: $internal_up"
+            if [[ "$probe_series" -ge 1 && "$internal_up" -ge 1 ]]; then
+              probe_ok=1
+              break
+            fi
+            sleep 5
+          done
+          if [[ "$probe_ok" -ne 1 ]]; then
+            echo "Blackbox probe metrics missing or internal probes not succeeding" >&2
+            kubectl -n monitoring get probes
+            kubectl -n monitoring logs deploy/blackbox-exporter --tail=40 || true
+            exit 1
+          fi
+          jq -r '.data.result[] | "\(.metric.job) \(.metric.instance) probe_success=\(.value[1])"' <<<"$probe_json"
+
+          echo "=== 7. Blackbox and SLO rule groups loaded ==="
+          rules_json=$(curl -sf http://127.0.0.1:9090/api/v1/rules)
+          for grp in homelab.blackbox homelab.slo.apiserver.recording homelab.slo.apiserver.alerts; do
+            found=$(jq --arg g "$grp" '[.data.groups[] | select(.name == $g)] | length' <<<"$rules_json")
+            echo "rule group $grp loaded: $found"
+            if [[ "$found" -lt 1 ]]; then
+              echo "Rule group $grp not found in /api/v1/rules" >&2
+              exit 1
+            fi
+          done
+          slo_rules=$(jq '[.data.groups[] | select(.name | startswith("homelab.slo.")) | .rules[]] | length' <<<"$rules_json")
+          echo "SLO rules loaded: $slo_rules"
+          slo_eval=$(curl -sf -G http://127.0.0.1:9090/api/v1/query \
+            --data-urlencode 'query=slo:apiserver_request_errors:ratio_rate5m' || echo '{}')
+          echo "slo:apiserver_request_errors:ratio_rate5m samples: $(jq '.data.result | length // 0' <<<"$slo_eval")"
+
+          echo "=== 8. Grafana Tempo datasource and blackbox dashboard ==="
+          ds_json=$(curl -sf -u "admin:${GRAF_PASS}" http://127.0.0.1:3000/api/datasources)
+          tempo_ds=$(jq '[.[] | select(.type == "tempo" and .uid == "tempo")] | length' <<<"$ds_json")
+          tempo_logs_ds=$(jq -r '[.[] | select(.uid == "tempo")][0].jsonData.tracesToLogsV2.datasourceUid // ""' <<<"$ds_json")
+          echo "Tempo datasources: $tempo_ds, tracesToLogsV2 datasource: $tempo_logs_ds"
+          if [[ "$tempo_ds" -lt 1 || "$tempo_logs_ds" != "loki" ]]; then
+            echo "Tempo datasource missing or not linked to Loki" >&2
+            exit 1
+          fi
+          tempo_health=$(curl -sf -u "admin:${GRAF_PASS}" http://127.0.0.1:3000/api/datasources/uid/tempo/health || echo '{}')
+          echo "Tempo datasource health: $(jq -r '.status // "unknown"' <<<"$tempo_health")"
+
+          bb_dash=0
+          for _ in $(seq 1 24); do
+            dash_json=$(curl -sf -u "admin:${GRAF_PASS}" 'http://127.0.0.1:3000/api/search?type=dash-db')
+            bb_dash=$(jq '[.[] | select(.uid == "homelab-blackbox-uptime")] | length' <<<"$dash_json")
+            if [[ "$bb_dash" -ge 1 ]]; then
+              break
+            fi
+            sleep 5
+          done
+          echo "Blackbox uptime dashboard loaded: $bb_dash"
+          if [[ "$bb_dash" -lt 1 ]]; then
+            echo "Blackbox uptime dashboard was not loaded by Grafana sidecar" >&2
+            exit 1
+          fi
+
           echo "All e2e checks passed"
 
       - name: Dump pod status and logs on failure
         if: failure()
         run: |
-          kubectl -n monitoring get pods,pvc,svc
+          kubectl -n monitoring get pods,pvc,svc,probes
+          kubectl -n monitoring get jobs
           kubectl -n monitoring get events --sort-by=.lastTimestamp | tail -n 50
           for pod in $(kubectl -n monitoring get pods -o name); do
             echo "=== logs: $pod ==="
