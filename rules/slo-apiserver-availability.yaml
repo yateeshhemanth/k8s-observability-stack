@@ -1,0 +1,128 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: homelab-slo-apiserver-availability
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: k8s-observability-stack
+spec:
+  groups:
+    # Availability SLO for the Kubernetes API server: 99.9% of requests over
+    # 30 days should not fail with a 5xx response. That leaves an error budget
+    # of 0.1%.
+    #
+    # The recording rules store the ratio of 5xx responses for each window the
+    # burn rate alerts need, so the alerts stay readable and the ratios can be
+    # graphed directly.
+    - name: homelab.slo.apiserver.recording
+      interval: 30s
+      rules:
+        - record: slo:apiserver_request_errors:ratio_rate5m
+          expr: |
+            sum(rate(apiserver_request_total{code=~"5.."}[5m]))
+            /
+            sum(rate(apiserver_request_total[5m]))
+        - record: slo:apiserver_request_errors:ratio_rate30m
+          expr: |
+            sum(rate(apiserver_request_total{code=~"5.."}[30m]))
+            /
+            sum(rate(apiserver_request_total[30m]))
+        - record: slo:apiserver_request_errors:ratio_rate1h
+          expr: |
+            sum(rate(apiserver_request_total{code=~"5.."}[1h]))
+            /
+            sum(rate(apiserver_request_total[1h]))
+        - record: slo:apiserver_request_errors:ratio_rate2h
+          expr: |
+            sum(rate(apiserver_request_total{code=~"5.."}[2h]))
+            /
+            sum(rate(apiserver_request_total[2h]))
+        - record: slo:apiserver_request_errors:ratio_rate6h
+          expr: |
+            sum(rate(apiserver_request_total{code=~"5.."}[6h]))
+            /
+            sum(rate(apiserver_request_total[6h]))
+        - record: slo:apiserver_request_errors:ratio_rate1d
+          expr: |
+            sum(rate(apiserver_request_total{code=~"5.."}[1d]))
+            /
+            sum(rate(apiserver_request_total[1d]))
+        - record: slo:apiserver_request_errors:ratio_rate3d
+          expr: |
+            sum(rate(apiserver_request_total{code=~"5.."}[3d]))
+            /
+            sum(rate(apiserver_request_total[3d]))
+        - record: slo:apiserver_request_errors:ratio_rate30d
+          expr: |
+            sum(rate(apiserver_request_total{code=~"5.."}[30d]))
+            /
+            sum(rate(apiserver_request_total[30d]))
+
+        # Share of the 30 day error budget already spent. 1 means the budget is
+        # used up, above 1 means the SLO is missed.
+        - record: slo:apiserver_availability:budget_spent_30d
+          expr: |
+            slo:apiserver_request_errors:ratio_rate30d / (1 - 0.999)
+
+    # Multi-window, multi-burn-rate alerts, following the SRE workbook.
+    # A burn rate of 1 uses the whole 30 day budget in exactly 30 days.
+    #
+    # Fast burn (page): 14.4x over 1h and 5m uses 2% of the budget in an hour,
+    # or 6x over 6h and 30m uses 5% of the budget in 6 hours.
+    # Slow burn (ticket): 3x over 1d and 2h uses 10% of the budget in a day,
+    # or 1x over 3d and 6h uses 10% of the budget in 3 days.
+    #
+    # Each alert checks a long and a short window. The long window shows the
+    # problem is real, the short window makes the alert clear soon after the
+    # errors stop.
+    - name: homelab.slo.apiserver.alerts
+      rules:
+        - alert: APIServerAvailabilityBurnRateFast
+          expr: |
+            (
+              slo:apiserver_request_errors:ratio_rate1h > (14.4 * 0.001)
+              and
+              slo:apiserver_request_errors:ratio_rate5m > (14.4 * 0.001)
+            )
+            or
+            (
+              slo:apiserver_request_errors:ratio_rate6h > (6 * 0.001)
+              and
+              slo:apiserver_request_errors:ratio_rate30m > (6 * 0.001)
+            )
+          for: 2m
+          labels:
+            severity: critical
+            slo: apiserver-availability
+          annotations:
+            summary: "API server availability is burning its error budget fast"
+            description: >-
+              The API server is returning 5xx responses fast enough to use up the 30 day error budget of the 99.9%
+              availability SLO well before the 30 days are over.
+            runbook_url: >-
+              https://github.com/yateeshhemanth/k8s-observability-stack/blob/main/docs/runbooks/APIServerAvailabilityBurnRateFast.md
+
+        - alert: APIServerAvailabilityBurnRateSlow
+          expr: |
+            (
+              slo:apiserver_request_errors:ratio_rate1d > (3 * 0.001)
+              and
+              slo:apiserver_request_errors:ratio_rate2h > (3 * 0.001)
+            )
+            or
+            (
+              slo:apiserver_request_errors:ratio_rate3d > (1 * 0.001)
+              and
+              slo:apiserver_request_errors:ratio_rate6h > (1 * 0.001)
+            )
+          for: 15m
+          labels:
+            severity: warning
+            slo: apiserver-availability
+          annotations:
+            summary: "API server availability is burning its error budget"
+            description: >-
+              The API server 5xx ratio has been above the 99.9% availability SLO for long enough to use up the
+              30 day error budget before the window ends.
+            runbook_url: >-
+              https://github.com/yateeshhemanth/k8s-observability-stack/blob/main/docs/runbooks/APIServerAvailabilityBurnRateSlow.md

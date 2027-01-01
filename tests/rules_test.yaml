@@ -7,6 +7,8 @@ rule_files:
   - ../.rendered/rules/pod-crashloop.yaml
   - ../.rendered/rules/cert-expiry.yaml
   - ../.rendered/rules/control-plane.yaml
+  - ../.rendered/rules/blackbox.yaml
+  - ../.rendered/rules/slo-apiserver-availability.yaml
 
 evaluation_interval: 1m
 
@@ -36,6 +38,7 @@ tests:
             exp_annotations:
               summary: "Disk on node1 is filling up"
               description: "/ on node1 has less than 20% free space for 15 minutes."
+              runbook_url: "https://github.com/yateeshhemanth/k8s-observability-stack/blob/main/docs/runbooks/NodeDiskFillingUp.md"
 
   # Disk at 50% free stays quiet.
   - interval: 1m
@@ -75,6 +78,7 @@ tests:
             exp_annotations:
               summary: "Pod apps/web-0 is crash looping"
               description: "Container web in apps/web-0 has been in CrashLoopBackOff for at least 10 minutes."
+              runbook_url: "https://github.com/yateeshhemanth/k8s-observability-stack/blob/main/docs/runbooks/PodCrashLooping.md"
 
   # Certificate that expires in about 10 days.
   - interval: 1m
@@ -95,6 +99,7 @@ tests:
             exp_annotations:
               summary: "Certificate apps/web-tls expires in less than 14 days"
               description: "cert-manager Certificate apps/web-tls expires in 9.9 days."
+              runbook_url: "https://github.com/yateeshhemanth/k8s-observability-stack/blob/main/docs/runbooks/CertificateExpiringSoon.md"
       - eval_time: 90m
         alertname: CertificateExpiryCritical
         exp_alerts: []
@@ -118,6 +123,7 @@ tests:
             exp_annotations:
               summary: "etcd member etcd-0:2381 has no leader"
               description: "etcd member etcd-0:2381 has had no leader for 1 minute. Writes to the cluster will fail."
+              runbook_url: "https://github.com/yateeshhemanth/k8s-observability-stack/blob/main/docs/runbooks/EtcdNoLeader.md"
 
   # etcd database at 90% of quota.
   - interval: 1m
@@ -139,3 +145,135 @@ tests:
             exp_annotations:
               summary: "etcd database on etcd-0:2381 is over 80% of its quota"
               description: "etcd member etcd-0:2381 is using 90% of its backend quota. etcd refuses writes when the quota is reached."
+              runbook_url: "https://github.com/yateeshhemanth/k8s-observability-stack/blob/main/docs/runbooks/EtcdDatabaseSizeHigh.md"
+
+  # Blackbox: an HTTP probe that keeps failing fires ProbeFailed after 5
+  # minutes and ProbeFailingLong after 15 minutes.
+  - interval: 1m
+    input_series:
+      - series: 'probe_success{job="blackbox-http", instance="https://example.com"}'
+        values: "1x5 0x30"
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: ProbeFailed
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: ProbeFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: blackbox-http
+              instance: "https://example.com"
+            exp_annotations:
+              summary: "Probe blackbox-http to https://example.com is failing"
+              description: "The blackbox-http probe of https://example.com has been failing for 5 minutes."
+              runbook_url: "https://github.com/yateeshhemanth/k8s-observability-stack/blob/main/docs/runbooks/ProbeFailed.md"
+      - eval_time: 12m
+        alertname: ProbeFailingLong
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: ProbeFailingLong
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: blackbox-http
+              instance: "https://example.com"
+            exp_annotations:
+              summary: "Probe blackbox-http to https://example.com has failed for 15 minutes"
+              description: "The blackbox-http probe of https://example.com has been failing for 15 minutes."
+              runbook_url: "https://github.com/yateeshhemanth/k8s-observability-stack/blob/main/docs/runbooks/ProbeFailingLong.md"
+
+  # Blackbox: a TLS certificate that expires 10 days after the start.
+  - interval: 1m
+    input_series:
+      - series: 'probe_ssl_earliest_cert_expiry{job="blackbox-http", instance="https://example.com"}'
+        values: "864000x180"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ProbeSSLCertExpiringSoon
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: ProbeSSLCertExpiringSoon
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: blackbox-http
+              instance: "https://example.com"
+            exp_annotations:
+              summary: "TLS certificate for https://example.com expires in less than 14 days"
+              description: "The certificate served by https://example.com (probe blackbox-http) expires in 9.9 days."
+              runbook_url: "https://github.com/yateeshhemanth/k8s-observability-stack/blob/main/docs/runbooks/ProbeSSLCertExpiringSoon.md"
+      - eval_time: 2h
+        alertname: ProbeSSLCertExpiryCritical
+        exp_alerts: []
+
+  # SLO: about 5% of API requests fail with 5xx from the start. Both burn rate
+  # alerts fire once their windows and "for" durations have passed.
+  - interval: 1m
+    input_series:
+      - series: 'apiserver_request_total{code="200", verb="GET"}'
+        values: "0+950x300"
+      - series: 'apiserver_request_total{code="500", verb="GET"}'
+        values: "0+50x300"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: APIServerAvailabilityBurnRateFast
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              slo: apiserver-availability
+            exp_annotations:
+              summary: "API server availability is burning its error budget fast"
+              description: >-
+                The API server is returning 5xx responses fast enough to use up the 30 day error budget of the 99.9%
+                availability SLO well before the 30 days are over.
+              runbook_url: >-
+                https://github.com/yateeshhemanth/k8s-observability-stack/blob/main/docs/runbooks/APIServerAvailabilityBurnRateFast.md
+      - eval_time: 3h
+        alertname: APIServerAvailabilityBurnRateSlow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              slo: apiserver-availability
+            exp_annotations:
+              summary: "API server availability is burning its error budget"
+              description: >-
+                The API server 5xx ratio has been above the 99.9% availability SLO for long enough to use up the
+                30 day error budget before the window ends.
+              runbook_url: >-
+                https://github.com/yateeshhemanth/k8s-observability-stack/blob/main/docs/runbooks/APIServerAvailabilityBurnRateSlow.md
+    promql_expr_test:
+      - expr: slo:apiserver_request_errors:ratio_rate1h
+        eval_time: 30m
+        exp_samples:
+          - labels: "slo:apiserver_request_errors:ratio_rate1h"
+            value: 0.049999999999999996
+
+  # SLO: 0.05% 5xx is within the 0.1% error budget, so nothing fires.
+  - interval: 1m
+    input_series:
+      - series: 'apiserver_request_total{code="200", verb="GET"}'
+        values: "0+9995x300"
+      - series: 'apiserver_request_total{code="500", verb="GET"}'
+        values: "0+5x300"
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: APIServerAvailabilityBurnRateFast
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: APIServerAvailabilityBurnRateSlow
+        exp_alerts: []
+
+  # SLO: 5% errors for the first 10 minutes, then recovery. Once the short
+  # windows no longer see errors, the fast alert clears even though the 1h
+  # window still includes the burst.
+  - interval: 1m
+    input_series:
+      - series: 'apiserver_request_total{code="200", verb="GET"}'
+        values: "0+950x10 10450+1000x200"
+      - series: 'apiserver_request_total{code="500", verb="GET"}'
+        values: "0+50x10 550+0x200"
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: APIServerAvailabilityBurnRateFast
+        exp_alerts: []

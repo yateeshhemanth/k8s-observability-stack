@@ -1,0 +1,64 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: homelab-blackbox
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: k8s-observability-stack
+spec:
+  groups:
+    - name: homelab.blackbox
+      rules:
+        # probe_success is 1 when the probe worked. Five minutes avoids paging
+        # on a single failed check during a deploy or a short network blip.
+        - alert: ProbeFailed
+          expr: |
+            probe_success == 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Probe {{ $labels.job }} to {{ $labels.instance }} is failing"
+            description: "The {{ $labels.job }} probe of {{ $labels.instance }} has been failing for 5 minutes."
+            runbook_url: "https://github.com/yateeshhemanth/k8s-observability-stack/blob/main/docs/runbooks/ProbeFailed.md"
+
+        # The HTTP probe of a target that keeps failing is more serious when it
+        # is still down after 15 minutes.
+        - alert: ProbeFailingLong
+          expr: |
+            probe_success == 0
+          for: 15m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Probe {{ $labels.job }} to {{ $labels.instance }} has failed for 15 minutes"
+            description: "The {{ $labels.job }} probe of {{ $labels.instance }} has been failing for 15 minutes."
+            runbook_url: "https://github.com/yateeshhemanth/k8s-observability-stack/blob/main/docs/runbooks/ProbeFailingLong.md"
+
+        # Only probes that use TLS export probe_ssl_earliest_cert_expiry
+        # (http probes of https:// URLs and tcp probes with tls: true).
+        - alert: ProbeSSLCertExpiringSoon
+          expr: |
+            (probe_ssl_earliest_cert_expiry - time()) / 86400 < 14
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "TLS certificate for {{ $labels.instance }} expires in less than 14 days"
+            description: >-
+              The certificate served by {{ $labels.instance }} (probe {{ $labels.job }}) expires in
+              {{ $value | printf "%.1f" }} days.
+            runbook_url: "https://github.com/yateeshhemanth/k8s-observability-stack/blob/main/docs/runbooks/ProbeSSLCertExpiringSoon.md"
+
+        - alert: ProbeSSLCertExpiryCritical
+          expr: |
+            (probe_ssl_earliest_cert_expiry - time()) / 86400 < 3
+          for: 1h
+          labels:
+            severity: critical
+          annotations:
+            summary: "TLS certificate for {{ $labels.instance }} expires in less than 3 days"
+            description: >-
+              The certificate served by {{ $labels.instance }} (probe {{ $labels.job }}) expires in
+              {{ $value | printf "%.1f" }} days.
+            runbook_url: "https://github.com/yateeshhemanth/k8s-observability-stack/blob/main/docs/runbooks/ProbeSSLCertExpiryCritical.md"
