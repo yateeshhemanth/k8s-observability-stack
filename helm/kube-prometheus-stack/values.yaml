@@ -33,6 +33,9 @@ prometheus:
     serviceMonitorSelectorNilUsesHelmValues: false
     podMonitorSelectorNilUsesHelmValues: false
     ruleSelectorNilUsesHelmValues: false
+    # Same for Probe resources (blackbox probes in probes/), which otherwise need
+    # the label release: kube-prometheus-stack to be scraped.
+    probeSelectorNilUsesHelmValues: false
 
 alertmanager:
   alertmanagerSpec:
