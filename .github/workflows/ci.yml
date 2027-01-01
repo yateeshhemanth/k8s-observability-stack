@@ -35,6 +35,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$HOME/.local/bin"
+          # Extract outside the checkout so yamllint doesn't pick up the sample configs in the tarballs.
+          cd "$RUNNER_TEMP"
           curl -fsSL "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz" | tar xz
           mv linux-amd64/helm "$HOME/.local/bin/"
           url=https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz
